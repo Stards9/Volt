@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Battle Cats Clone</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #1a1a2e; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; font-family: Arial, sans-serif; overflow: hidden; }
+#gameContainer { position: relative; width: 900px; }
+#gameCanvas { display: block; border: 3px solid #444; border-radius: 4px; cursor: pointer; }
+#ui { background: #16213e; width: 900px; padding: 8px; border: 3px solid #444; border-top: none; border-radius: 0 0 4px 4px; }
+#topBar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+#moneyDisplay { color: #ffd700; font-size: 20px; font-weight: bold; }
+#levelDisplay { color: #aaa; font-size: 14px; }
+#catButtons { display: flex; gap: 6px; flex-wrap: wrap; }
+.catBtn { width: 70px; height: 70px; border: 2px solid #555; border-radius: 8px; background: #0f3460; color: white; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; gap: 2px; transition: all 0.1s; position: relative; user-select: none; }
+.catBtn:hover { border-color: #ffd700; background: #1a4a80; }
+.catBtn:active { transform: scale(0.95); }
+.catBtn.disabled { opacity: 0.4; cursor: not-allowed; }
+.catBtn .catEmoji { font-size: 28px; line-height: 1; }
+.catBtn .catName { font-size: 9px; color: #ccc; }
+.catBtn .catCost { color: #ffd700; font-size: 10px; font-weight: bold; }
+.catBtn .cooldownOverlay { position: absolute; inset: 0; background: rgba(0,0,0,0.6); border-radius: 6px; display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; font-weight: bold; }
+#speedBtn { background: #0f3460; border: 2px solid #555; color: white; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+#speedBtn:hover { border-color: #ffd700; }
+#overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.75); display: none; flex-direction: column; align-items: center; justify-content: center; color: white; border-radius: 2px; }
+#overlay h1 { font-size: 52px; margin-bottom: 16px; }
+#overlay p { font-size: 20px; margin-bottom: 24px; color: #ccc; }
+#restartBtn { background: #e94560; border: none; color: white; padding: 14px 40px; font-size: 18px; border-radius: 8px; cursor: pointer; }
+#restartBtn:hover { background: #c73652; }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <canvas id="gameCanvas" width="900" height="320"></canvas>
+  <div id="ui">
+    <div id="topBar">
+      <div id="moneyDisplay">💰 0</div>
+      <div id="levelDisplay">Stage 1</div>
+      <button id="speedBtn">▶▶ 2x Speed</button>
+    </div>
+    <div id="catButtons"></div>
+  </div>
+  <div id="overlay">
+    <h1 id="overlayTitle"></h1>
+    <p id="overlayMsg"></p>
+    <button id="restartBtn">Play Again</button>
+  </div>
+</div>
+<script>
+// ─── Constants ───────────────────────────────────────────────────────────────
+const W = 900, H = 320;
+const GROUND_Y = 260;
+const BASE_W = 70, BASE_H = 90;
+const PLAYER_BASE_X = 30;
+const ENEMY_BASE_X = W - 30 - BASE_W;
+
+// ─── Cat Definitions ─────────────────────────────────────────────────────────
+const CAT_DEFS = [
+  { id: 'basic',   name: 'Basic',    emoji: '🐱', cost: 75,  cd: 2.0, hp: 250,  atk: 20,  range: 110, spd: 1.2, atkSpd: 1.2, size: 28, color: '#f4a261' },
+  { id: 'tank',    name: 'Tank',     emoji: '🛡️',  cost: 150, cd: 4.0, hp: 900,  atk: 10,  range: 90,  spd: 0.7, atkSpd: 1.8, size: 36, color: '#457b9d' },
+  { id: 'archer',  name: 'Archer',   emoji: '🏹', cost: 120, cd: 3.0, hp: 160,  atk: 35,  range: 200, spd: 1.0, atkSpd: 2.0, size: 26, color: '#2a9d8f' },
+  { id: 'fish',    name: 'Fish',     emoji: '🐟', cost: 100, cd: 2.5, hp: 180,  atk: 28,  range: 130, spd: 1.8, atkSpd: 1.4, size: 26, color: '#e76f51' },
+  { id: 'dragon',  name: 'Dragon',   emoji: '🐲', cost: 300, cd: 7.0, hp: 600,  atk: 80,  range: 160, spd: 0.9, atkSpd: 2.5, size: 38, color: '#9b2226' },
+  { id: 'ninja',   name: 'Ninja',    emoji: '🥷', cost: 200, cd: 5.0, hp: 300,  atk: 55,  range: 120, spd: 2.5, atkSpd: 0.8, size: 28, color: '#6d6875' },
+  { id: 'wizard',  name: 'Wizard',   emoji: '🧙', cost: 250, cd: 6.0, hp: 200,  atk: 100, range: 250, spd: 0.8, atkSpd: 3.0, size: 30, color: '#7209b7' },
+  { id: 'whale',   name: 'Whale',    emoji: '🐋', cost: 500, cd: 12, hp: 3000, atk: 150, range: 100, spd: 0.4, atkSpd: 3.5, size: 50, color: '#023e8a' },
+];
+
+// ─── Enemy Definitions ───────────────────────────────────────────────────────
+const ENEMY_DEFS = [
+  { id: 'dog',    name: 'Snache',   emoji: '🐕', hp: 120,  atk: 12,  range: 80,  spd: 1.2, atkSpd: 1.2, size: 26, reward: 30,  color: '#b5838d' },
+  { id: 'pig',    name: 'Pigge',    emoji: '🐖', hp: 400,  atk: 25,  range: 90,  spd: 0.7, atkSpd: 1.8, size: 32, reward: 60,  color: '#e07a5f' },
+  { id: 'crow',   name: 'Crow',     emoji: '🐦', hp: 200,  atk: 40,  range: 140, spd: 2.0, atkSpd: 1.5, size: 24, reward: 50,  color: '#3d405b' },
+  { id: 'bear',   name: 'Berserkr', emoji: '🐻', hp: 1200, atk: 60,  range: 85,  spd: 0.5, atkSpd: 2.2, size: 40, reward: 120, color: '#81b29a' },
+  { id: 'alien',  name: 'Alien',    emoji: '👾', hp: 800,  atk: 45,  range: 110, spd: 1.0, atkSpd: 1.6, size: 34, reward: 100, color: '#76c893' },
+  { id: 'robot',  name: 'Bun Bun',  emoji: '🤖', hp: 5000, atk: 200, range: 120, spd: 0.6, atkSpd: 3.0, size: 52, reward: 500, color: '#e9c46a' },
+];
+
+// ─── Stage Definitions ───────────────────────────────────────────────────────
+const STAGES = [
+  { name: 'Stage 1', waves: [[{def:'dog',  count:5, interval:3}]] },
+  { name: 'Stage 2', waves: [[{def:'dog',  count:6, interval:2.5},{def:'pig', count:2, interval:6}]] },
+  { name: 'Stage 3', waves: [[{def:'pig',  count:4, interval:3}, {def:'crow',count:3, interval:4}]] },
+  { name: 'Stage 4', waves: [[{def:'crow', count:5, interval:2}, {def:'bear',count:2, interval:8}]] },
+  { name: 'Stage 5', waves: [[{def:'bear', count:3, interval:5}, {def:'alien',count:4,interval:3}]] },
+  { name: 'Stage 6', waves: [[{def:'alien',count:6, interval:2}, {def:'robot',count:1, interval:0}]] },
+];
+
+// ─── Game State ───────────────────────────────────────────────────────────────
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let state, gameSpeed = 1, animFrame;
+
+function initState(stageIdx = 0) {
+  const stage = STAGES[stageIdx];
+  return {
+    stageIdx,
+    stageName: stage.name,
+    money: 300,
+    playerHP: 5000,
+    enemyHP: 5000,
+    playerMaxHP: 5000,
+    enemyMaxHP: 5000,
+    units: [],        // all live units
+    projectiles: [],
+    particles: [],
+    catCooldowns: {},
+    time: 0,
+    waveTimer: 0,
+    waveQueue: buildWaveQueue(stage.waves),
+    moneyTimer: 0,
+    running: true,
+    won: false,
+    cameraX: 0,
+    worldWidth: 1600,
+  };
+}
+
+function buildWaveQueue(waves) {
+  const q = [];
+  waves.forEach(waveGroup => {
+    waveGroup.forEach(entry => {
+      const def = ENEMY_DEFS.find(e => e.id === entry.def);
+      for (let i = 0; i < entry.count; i++) {
+        q.push({ def, spawnAt: i * entry.interval });
+      }
+    });
+  });
+  q.sort((a, b) => a.spawnAt - b.spawnAt);
+  return q;
+}
+
+// ─── Unit ────────────────────────────────────────────────────────────────────
+let nextId = 0;
+function createUnit(def, isEnemy, x) {
+  return {
+    id: nextId++,
+    def,
+    isEnemy,
+    x,
+    y: GROUND_Y,
+    hp: def.hp,
+    maxHp: def.hp,
+    atkTimer: 0,
+    state: 'walk',   // walk | attack | idle
+    attackAnim: 0,
+  };
+}
+
+// ─── Core helpers ─────────────────────────────────────────────────────────────
+function getEnemiesFor(unit) {
+  return unit.isEnemy
+    ? state.units.filter(u => !u.isEnemy)
+    : state.units.filter(u => u.isEnemy);
+}
+
+function frontTarget(unit) {
+  const enemies = getEnemiesFor(unit);
+  if (!enemies.length) return null;
+  // find closest in range or nearest in front
+  const inFront = unit.isEnemy
+    ? enemies.filter(e => e.x < unit.x)
+    : enemies.filter(e => e.x > unit.x);
+  if (!inFront.length) return null;
+  return inFront.reduce((a, b) => {
+    const da = Math.abs(a.x - unit.x);
+    const db = Math.abs(b.x - unit.x);
+    return da < db ? a : b;
+  });
+}
+
+function inRange(unit, target) {
+  return Math.abs(target.x - unit.x) <= unit.def.range;
+}
+
+// ─── Update ──────────────────────────────────────────────────────────────────
+function update(dt) {
+  if (!state.running) return;
+  state.time += dt;
+  state.waveTimer += dt;
+  state.moneyTimer += dt;
+
+  // Passive money
+  if (state.moneyTimer >= 2) {
+    state.money = Math.min(state.money + 30, 9999);
+    state.moneyTimer = 0;
+  }
+
+  // Spawn enemies from wave queue
+  while (state.waveQueue.length && state.waveQueue[0].spawnAt <= state.waveTimer) {
+    const entry = state.waveQueue.shift();
+    const x = state.worldWidth - BASE_W - 10;
+    state.units.push(createUnit(entry.def, true, x));
+  }
+
+  // Cool cooldowns
+  CAT_DEFS.forEach(def => {
+    if (state.catCooldowns[def.id] > 0) {
+      state.catCooldowns[def.id] -= dt;
+    }
+  });
+
+  // Update units
+  state.units.forEach(unit => {
+    const target = frontTarget(unit);
+    if (target && inRange(unit, target)) {
+      unit.state = 'attack';
+      unit.atkTimer += dt;
+      unit.attackAnim = Math.min(unit.attackAnim + dt * 8, 1);
+      if (unit.atkTimer >= unit.def.atkSpd) {
+        unit.atkTimer = 0;
+        // deal damage
+        target.hp -= unit.def.atk;
+        spawnHitParticle(target.x, target.y - target.def.size / 2);
+        if (target.hp <= 0) {
+          killUnit(target);
+        }
+      }
+    } else {
+      unit.state = 'walk';
+      unit.attackAnim = Math.max(unit.attackAnim - dt * 6, 0);
+      unit.atkTimer = 0;
+      // Move
+      if (unit.isEnemy) {
+        unit.x -= unit.def.spd * 60 * dt;
+      } else {
+        unit.x += unit.def.spd * 60 * dt;
+      }
+    }
+  });
+
+  // Check base attacks — units at base
+  state.units.forEach(unit => {
+    if (unit.isEnemy && unit.x <= PLAYER_BASE_X + BASE_W) {
+      unit.state = 'attack';
+      unit.atkTimer += dt;
+      if (unit.atkTimer >= unit.def.atkSpd) {
+        unit.atkTimer = 0;
+        state.playerHP -= unit.def.atk;
+        spawnHitParticle(PLAYER_BASE_X + BASE_W, GROUND_Y - 30);
+      }
+    }
+    if (!unit.isEnemy && unit.x >= ENEMY_BASE_X) {
+      unit.state = 'attack';
+      unit.atkTimer += dt;
+      if (unit.atkTimer >= unit.def.atkSpd) {
+        unit.atkTimer = 0;
+        state.enemyHP -= unit.def.atk;
+        spawnHitParticle(ENEMY_BASE_X, GROUND_Y - 30);
+      }
+    }
+  });
+
+  // Update particles
+  state.particles = state.particles.filter(p => {
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 200 * dt;
+    return p.life > 0;
+  });
+
+  // Camera: follow frontmost cat
+  const cats = state.units.filter(u => !u.isEnemy);
+  if (cats.length) {
+    const front = cats.reduce((a, b) => a.x > b.x ? a : b);
+    const targetCam = Math.max(0, Math.min(front.x - W * 0.4, state.worldWidth - W));
+    state.cameraX += (targetCam - state.cameraX) * dt * 3;
+  }
+
+  // Win/lose
+  if (state.playerHP <= 0) { endGame(false); }
+  if (state.enemyHP <= 0) { endGame(true); }
+  if (!state.waveQueue.length && !state.units.some(u => u.isEnemy)) {
+    // All enemies cleared — give bonus money and go to next stage
+    if (stageIdx < STAGES.length - 1) {
+      // handled via win
+    }
+    if (state.enemyHP > 0) {
+      // waiting for cats to push to base — handled above
+    }
+  }
+}
+
+function killUnit(unit) {
+  if (unit.isEnemy) {
+    state.money = Math.min(state.money + unit.def.reward, 9999);
+    for (let i = 0; i < 6; i++) spawnCoinParticle(unit.x, unit.y - unit.def.size);
+  }
+  spawnDeathParticles(unit.x, unit.y - unit.def.size / 2);
+  state.units = state.units.filter(u => u.id !== unit.id);
+}
+
+function spawnHitParticle(x, y) {
+  for (let i = 0; i < 4; i++) {
+    state.particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 120,
+      vy: -Math.random() * 80,
+      life: 0.3,
+      maxLife: 0.3,
+      color: '#ff6b6b',
+      size: 4 + Math.random() * 4,
+      type: 'hit',
+    });
+  }
+}
+
+function spawnDeathParticles(x, y) {
+  for (let i = 0; i < 10; i++) {
+    const angle = (Math.PI * 2 * i) / 10;
+    state.particles.push({
+      x, y,
+      vx: Math.cos(angle) * (60 + Math.random() * 80),
+      vy: Math.sin(angle) * (60 + Math.random() * 80) - 40,
+      life: 0.5,
+      maxLife: 0.5,
+      color: `hsl(${Math.random() * 60 + 10}, 90%, 60%)`,
+      size: 5 + Math.random() * 5,
+      type: 'death',
+    });
+  }
+}
+
+function spawnCoinParticle(x, y) {
+  state.particles.push({
+    x, y,
+    vx: (Math.random() - 0.5) * 60,
+    vy: -80 - Math.random() * 60,
+    life: 0.7,
+    maxLife: 0.7,
+    color: '#ffd700',
+    size: 6,
+    type: 'coin',
+  });
+}
+
+function endGame(won) {
+  state.running = false;
+  state.won = won;
+  const overlay = document.getElementById('overlay');
+  document.getElementById('overlayTitle').textContent = won ? '🎉 Victory!' : '💀 Defeated';
+  document.getElementById('overlayMsg').textContent = won
+    ? `You destroyed the enemy base! Stage ${state.stageIdx + 1} cleared.`
+    : 'Your base was destroyed. Try again!';
+  overlay.style.display = 'flex';
+}
+
+// ─── Draw ────────────────────────────────────────────────────────────────────
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  const cam = state.cameraX;
+
+  // Sky gradient
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#87ceeb');
+  sky.addColorStop(0.7, '#d4f1f9');
+  sky.addColorStop(1, '#c8e6c9');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Clouds (parallax)
+  drawClouds(cam * 0.3);
+
+  // Ground
+  ctx.fillStyle = '#7ec850';
+  ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = '#5a9e3a';
+  ctx.fillRect(0, GROUND_Y, W, 6);
+
+  // Draw dirt layer
+  ctx.fillStyle = '#c4a265';
+  ctx.fillRect(0, GROUND_Y + 6, W, H - GROUND_Y - 6);
+
+  // Player base
+  drawBase(PLAYER_BASE_X - cam, GROUND_Y, false, state.playerHP, state.playerMaxHP);
+  // Enemy base
+  drawBase(ENEMY_BASE_X - cam, GROUND_Y, true, state.enemyHP, state.enemyMaxHP);
+
+  // Units
+  state.units.forEach(unit => drawUnit(unit, cam));
+
+  // Particles
+  state.particles.forEach(p => {
+    const alpha = p.life / p.maxLife;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    if (p.type === 'coin') {
+      ctx.font = `${p.size * 2}px serif`;
+      ctx.fillText('💰', p.x - cam - p.size, p.y);
+    } else {
+      ctx.beginPath();
+      ctx.arc(p.x - cam, p.y, p.size * alpha, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  });
+
+  // HUD: HP bars top
+  drawHPBar(10, 8, 180, 18, state.playerHP, state.playerMaxHP, '#4cc9f0', '🏰 Base');
+  drawHPBar(W - 190, 8, 180, 18, state.enemyHP, state.enemyMaxHP, '#f72585', 'Enemy 🏯');
+
+  // Money
+  document.getElementById('moneyDisplay').textContent = `💰 ${Math.floor(state.money)}`;
+  document.getElementById('levelDisplay').textContent = state.stageName;
+
+  // Cooldown overlays on buttons
+  CAT_DEFS.forEach(def => {
+    const cd = state.catCooldowns[def.id] || 0;
+    const el = document.getElementById('btn_' + def.id);
+    if (!el) return;
+    let overlay = el.querySelector('.cooldownOverlay');
+    const canAfford = state.money >= def.cost;
+    const onCooldown = cd > 0;
+    if (onCooldown) {
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'cooldownOverlay';
+        el.appendChild(overlay);
+      }
+      overlay.textContent = cd.toFixed(1) + 's';
+      el.classList.add('disabled');
+    } else {
+      if (overlay) { overlay.remove(); }
+      el.classList.toggle('disabled', !canAfford);
+    }
+  });
+}
+
+function drawClouds(offset) {
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  const clouds = [[100, 40, 60, 28], [280, 25, 80, 32], [500, 45, 50, 22], [700, 30, 70, 28], [880, 50, 55, 24], [1100, 35, 65, 26]];
+  clouds.forEach(([x, y, w, h]) => {
+    const cx = (x - offset % 900 + 900) % 900;
+    ctx.beginPath();
+    ctx.ellipse(cx, y, w, h, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + w * 0.5, y + 4, w * 0.7, h * 0.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function drawBase(x, y, isEnemy, hp, maxHp) {
+  const pct = hp / maxHp;
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.15)';
+  ctx.fillRect(x + 4, y - BASE_H + 4, BASE_W, BASE_H);
+  // Body
+  ctx.fillStyle = isEnemy ? '#c0392b' : '#2980b9';
+  ctx.fillRect(x, y - BASE_H, BASE_W, BASE_H);
+  // Battlements
+  ctx.fillStyle = isEnemy ? '#e74c3c' : '#3498db';
+  for (let i = 0; i < 4; i++) {
+    ctx.fillRect(x + i * 18, y - BASE_H - 12, 12, 14);
+  }
+  // Gate
+  ctx.fillStyle = '#2c1810';
+  ctx.fillRect(x + BASE_W / 2 - 14, y - 40, 28, 40);
+  ctx.beginPath();
+  ctx.arc(x + BASE_W / 2, y - 40, 14, Math.PI, 0);
+  ctx.fill();
+  // Flag
+  ctx.fillStyle = isEnemy ? '#ff0' : '#fff';
+  ctx.fillRect(x + BASE_W / 2 - 1, y - BASE_H - 26, 2, 20);
+  ctx.beginPath();
+  ctx.moveTo(x + BASE_W / 2 + 1, y - BASE_H - 26);
+  ctx.lineTo(x + BASE_W / 2 + 14, y - BASE_H - 18);
+  ctx.lineTo(x + BASE_W / 2 + 1, y - BASE_H - 10);
+  ctx.closePath();
+  ctx.fill();
+  // HP bar
+  const bx = x, by = y - BASE_H - 36, bw = BASE_W, bh = 6;
+  ctx.fillStyle = '#333';
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = pct > 0.5 ? '#2ecc71' : pct > 0.25 ? '#f39c12' : '#e74c3c';
+  ctx.fillRect(bx, by, bw * pct, bh);
+}
+
+function drawUnit(unit, cam) {
+  const x = unit.x - cam;
+  if (x < -60 || x > W + 60) return;
+  const def = unit.def;
+  const y = unit.y;
+  const s = def.size;
+  const bounce = unit.state === 'walk' ? Math.sin(state.time * 8 + unit.id) * 3 : 0;
+  const attackOffset = unit.attackAnim * (unit.isEnemy ? -8 : 8);
+
+  ctx.save();
+  ctx.translate(x + attackOffset, y - s / 2 + bounce);
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.beginPath();
+  ctx.ellipse(0, s / 2 + 4, s * 0.6, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Body circle
+  ctx.fillStyle = def.color;
+  ctx.beginPath();
+  ctx.arc(0, 0, s / 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Emoji
+  ctx.font = `${s * 0.9}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (unit.isEnemy) {
+    ctx.save();
+    ctx.scale(-1, 1);
+  }
+  ctx.fillText(def.emoji, 0, 1);
+  if (unit.isEnemy) ctx.restore();
+
+  ctx.restore();
+
+  // HP bar (above unit)
+  if (unit.hp < unit.maxHp) {
+    const bw = s * 1.2;
+    const bx = x - bw / 2;
+    const by = y - s - 12;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(bx, by, bw, 4);
+    const pct = unit.hp / unit.maxHp;
+    ctx.fillStyle = pct > 0.5 ? '#2ecc71' : pct > 0.25 ? '#f39c12' : '#e74c3c';
+    ctx.fillRect(bx, by, bw * pct, 4);
+  }
+}
+
+function drawHPBar(x, y, w, h, hp, maxHp, color, label) {
+  const pct = Math.max(0, hp / maxHp);
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 1, y + 1, (w - 2) * pct, h - 2);
+  ctx.fillStyle = 'white';
+  ctx.font = '11px Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${label}: ${Math.max(0, Math.ceil(hp))}`, x + w / 2, y + h / 2);
+}
+
+// ─── Game Loop ────────────────────────────────────────────────────────────────
+let lastTime = 0;
+function gameLoop(ts) {
+  const rawDt = Math.min((ts - lastTime) / 1000, 0.05);
+  lastTime = ts;
+  const dt = rawDt * gameSpeed;
+  update(dt);
+  draw();
+  animFrame = requestAnimationFrame(gameLoop);
+}
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+function deployCat(defId) {
+  if (!state.running) return;
+  const def = CAT_DEFS.find(d => d.id === defId);
+  if (!def) return;
+  if (state.money < def.cost) return;
+  if ((state.catCooldowns[def.id] || 0) > 0) return;
+  state.money -= def.cost;
+  state.catCooldowns[def.id] = def.cd;
+  const x = PLAYER_BASE_X + BASE_W + 5;
+  state.units.push(createUnit(def, false, x));
+}
+
+// ─── Build UI ────────────────────────────────────────────────────────────────
+function buildCatButtons() {
+  const container = document.getElementById('catButtons');
+  container.innerHTML = '';
+  CAT_DEFS.forEach(def => {
+    const btn = document.createElement('button');
+    btn.className = 'catBtn';
+    btn.id = 'btn_' + def.id;
+    btn.innerHTML = `<span class="catEmoji">${def.emoji}</span><span class="catName">${def.name}</span><span class="catCost">💰${def.cost}</span>`;
+    btn.onclick = () => deployCat(def.id);
+    container.appendChild(btn);
+  });
+}
+
+// ─── Keyboard ────────────────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  const keys = ['1','2','3','4','5','6','7','8'];
+  const idx = keys.indexOf(e.key);
+  if (idx >= 0 && idx < CAT_DEFS.length) deployCat(CAT_DEFS[idx].id);
+});
+
+// ─── Speed toggle ─────────────────────────────────────────────────────────────
+const speedBtn = document.getElementById('speedBtn');
+speedBtn.onclick = () => {
+  gameSpeed = gameSpeed === 1 ? 2 : 1;
+  speedBtn.textContent = gameSpeed === 1 ? '▶▶ 2x Speed' : '▶ 1x Speed';
+};
+
+// ─── Restart ─────────────────────────────────────────────────────────────────
+let stageIdx = 0;
+document.getElementById('restartBtn').onclick = () => {
+  if (state.won && stageIdx < STAGES.length - 1) stageIdx++;
+  else if (!state.won) { /* same stage */ }
+  else stageIdx = 0;
+  document.getElementById('overlay').style.display = 'none';
+  state = initState(stageIdx);
+};
+
+// ─── Init ────────────────────────────────────────────────────────────────────
+buildCatButtons();
+state = initState(0);
+requestAnimationFrame(ts => { lastTime = ts; animFrame = requestAnimationFrame(gameLoop); });
+</script>
+</body>
+</html>
